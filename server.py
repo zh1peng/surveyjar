@@ -103,6 +103,10 @@ def init_db():
 
 
 class Handler(SimpleHTTPRequestHandler):
+    def end_headers(self):
+        self.send_header('Cache-Control', 'no-store')
+        super().end_headers()
+
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=str(ROOT / 'web'), **kwargs)
 
@@ -154,8 +158,10 @@ class Handler(SimpleHTTPRequestHandler):
                     surveys = [dict(id=r['id'], **json.loads(r['body'])) for r in db.execute('SELECT * FROM surveys')]
                     return self.send_json(wide_report(records, surveys, body))
                 if self.path == '/api/projects':
-                    if not body.get('name', '').strip() or not body.get('surveyIds'):
-                        raise ValueError('请填写项目名称并选择问卷')
+                    if not body.get('name', '').strip() or not isinstance(body.get('surveyIds'), list):
+                        raise ValueError('请填写项目名称并提供问卷列表')
+                    if any(type(sid) is not int or not db.execute('SELECT 1 FROM surveys WHERE id=?', (sid,)).fetchone() for sid in body['surveyIds']):
+                        raise ValueError('项目中的问卷不存在')
                     if len(set(body['surveyIds'])) != len(body['surveyIds']):
                         raise ValueError('项目不能重复包含同一问卷')
                     pid = body.pop('id', None)
@@ -172,6 +178,8 @@ class Handler(SimpleHTTPRequestHandler):
                     if not project:
                         raise ValueError('项目不存在')
                     config = json.loads(project['body'])
+                    if not config['surveyIds']:
+                        raise ValueError('请先为项目添加问卷')
                     queue = []
                     for sid in config['surveyIds']:
                         row = db.execute('SELECT body FROM surveys WHERE id=?', (sid,)).fetchone()

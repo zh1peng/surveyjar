@@ -40,5 +40,32 @@ class ReportTests(unittest.TestCase):
         report=wide_report([r],[],{'surveyIds':[1],'includeDrafts':True})
         self.assertEqual(len(report['rows']),1)
 
+    def test_title_changes_share_columns_without_changing_records(self):
+        renamed = deepcopy(self.response)
+        renamed.update(id=2, batchId=2, participant='S002', batchIndex=7)
+        renamed['survey']['title'] = '第二份 BIS'
+        renamed['answers']['q'] = '4'
+        current = deepcopy(self.survey)
+        current['title'] = 'BIS正式标题'
+        records = [renamed, self.response]
+        before = deepcopy(records)
+        report = wide_report(records, [current], {'surveyIds':[1]})
+        self.assertEqual(len(report['headers']), 9)
+        self.assertTrue(all(h.startswith('BIS正式标题') for h in report['headers'][5:]))
+        self.assertEqual(report['rows'][0][5:], [1,5,5,5])
+        self.assertEqual(report['rows'][1][5:], [5,1,1,1])
+        self.assertEqual(records, before)
+
+    def test_real_question_or_scoring_changes_keep_separate_columns(self):
+        for field, value in [('title', '修改后的题干'), ('reverse', False)]:
+            with self.subTest(field=field):
+                changed = deepcopy(self.response)
+                changed.update(id=2, batchId=2)
+                changed['survey']['questions'][0][field] = value
+                report = wide_report([changed, self.response], [self.survey], {'surveyIds':[1]})
+                self.assertTrue(any('版本2' in h for h in report['headers']))
+                self.assertTrue(any(v is None for v in report['rows'][0][5:]))
+                self.assertTrue(any(v is None for v in report['rows'][1][5:]))
+
 
 if __name__ == '__main__':unittest.main()
