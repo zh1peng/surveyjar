@@ -5,13 +5,13 @@ from scoring import score
 
 
 def survey_signature(survey):
-    """A survey title is a display label, not a separate response version."""
-    return json.dumps({k: v for k, v in survey.items() if k != 'title'},
+    """Group by content. Batch snapshots also carry the separately keyed survey ID."""
+    return json.dumps({k: v for k, v in survey.items() if k not in ('title', 'id')},
                       sort_keys=True, ensure_ascii=False)
 
 
-def report_survey(response, current=None):
-    survey = deepcopy(response['survey'])
+def report_survey(snapshot, current=None):
+    survey = deepcopy(snapshot)
     if current:
         # Keep the original response scale and option scores. Only update direction/grouping.
         mapping = {q['id']: q for q in current['questions']}
@@ -42,13 +42,16 @@ def wide_report(responses, current_surveys, selection):
     schemas, groups, warnings = {}, {}, []
     current = {s['id']: s for s in current_surveys}
     for r in reversed(records):
-        s = report_survey(r, current.get(r['survey_id']) if selection.get('basis') == 'current' else None)
+        latest = current.get(r['survey_id'])
+        rules = latest if selection.get('basis') == 'current' else None
+        s = report_survey(r['survey'], rules)
         result, _ = score(s, deepcopy(r['answers']))
         signature = (r['survey_id'], survey_signature(s))
         if signature not in schemas:
             version = 1 + sum(key[0] == r['survey_id'] for key in schemas)
-            latest = current.get(r['survey_id'])
-            title = latest['title'] if latest and survey_signature(latest) == signature[1] else s['title']
+            title = s['title']
+            if latest and survey_signature(report_survey(latest, rules)) == signature[1]:
+                title = latest['title']
             prefix = title + (f'（版本{version}）' if version > 1 else '')
             columns = []
             for n, q in enumerate(s['questions'], 1):

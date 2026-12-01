@@ -189,13 +189,25 @@ class Handler(SimpleHTTPRequestHandler):
                     batch = {'projectId': project['id'], 'projectName': config['name'], 'participant': participant, 'surveys': queue}
                     bid = db.execute('INSERT INTO batches(body) VALUES(?)', (json.dumps(batch, ensure_ascii=False),)).lastrowid
                     return self.send_json(dict(id=bid, **batch))
-                if self.path == '/api/surveys':
+                project_surveys = re.fullmatch(r'/api/projects/([0-9]+)/surveys', self.path)
+                if self.path == '/api/surveys' or project_surveys:
                     validate_survey(body)
                     sid = body.pop('id', None)
                     if sid:
+                        if project_surveys:
+                            raise ValueError('项目内新建问卷不能指定已有问卷 ID')
                         db.execute('UPDATE surveys SET body=? WHERE id=?', (json.dumps(body, ensure_ascii=False), sid))
                     else:
                         sid = db.execute('INSERT INTO surveys(body) VALUES(?)', (json.dumps(body, ensure_ascii=False),)).lastrowid
+                        if project_surveys:
+                            pid = project_surveys[1]
+                            row = db.execute('SELECT body FROM projects WHERE id=?', (pid,)).fetchone()
+                            if not row:
+                                raise ValueError('项目不存在')
+                            project = json.loads(row['body'])
+                            project['surveyIds'].append(sid)
+                            db.execute('UPDATE projects SET body=? WHERE id=?', (json.dumps(project, ensure_ascii=False), pid))
+                    db.commit()
                     return self.send_json({'id': sid})
                 if self.path == '/api/responses':
                     if body.get('status') not in ('draft', 'submitted'):
