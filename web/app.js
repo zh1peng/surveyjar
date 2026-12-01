@@ -95,7 +95,7 @@ document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>leaveProjectEdi
 app.addEventListener('click',async e=>{const el=e.target.closest('[data-action]');if(!el)return;const [action,arg,arg2]=el.dataset.action.split(':');const i=Number(arg);try{
 if(action==='new'||action==='sample'){importEditing=null;edit=action==='sample'?copy(sample):{title:'未命名问卷',description:'',questions:[question()]};const draft=localStorage.getItem('questionnaire-editor');if(action==='new'&&draft&&confirm('发现尚未保存的编辑器草稿，是否恢复？'))edit=JSON.parse(draft);persistEdit();editor()}
 else if(action==='edit'){importEditing=null;edit=copy(surveys.find(s=>s.id===i));persistEdit();editor()}
-else if(action==='save'){validate(edit);const r=await api('surveys','POST',edit);edit.id=r.id;await attachToActiveProject([r.id]);localStorage.removeItem('questionnaire-editor');await refresh();edit=null;home();toast('问卷已保存')}
+else if(action==='save'){validate(edit);const r=await saveSurvey(edit,activeProjectId);edit.id=r.id;localStorage.removeItem('questionnaire-editor');await refresh();edit=null;home();toast('问卷已保存')}
 else if(action==='exit-answer'){if(run?.preview){structureAction('preview-back')}else{await leave();render()}window.scrollTo(0,0)}
 else if(action==='back'){await leave();page='surveys';render()}
 else if(action==='results'){await leave();page='results';render()}

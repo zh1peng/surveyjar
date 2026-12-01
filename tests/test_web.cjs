@@ -118,17 +118,42 @@ test('saving project settings associates the copy and clears the pending marker'
   assert.doesNotMatch(app.innerHTML, /待加入/);
 });
 
-test('new or imported surveys append to active project once',async()=>{
+test('saving an existing project questionnaire only updates the questionnaire',async()=>{
   const writes=[];
-  const {context}=workspace({writes});
-  await vm.runInContext(`
-    projects=[{id:7,name:'目标',surveyIds:[2,1]}];activeProjectId=7;
-    api=async(url,method,payload)=>{writes.push(payload);return {id:7}};
-    refresh=async()=>{};
-    attachToActiveProject([1,3,4]);
+  const {context,listeners}=workspace({writes,localStorage:{removeItem(){}}});
+  vm.runInContext(`
+    activeProjectId=7;projects=[{id:7,name:'旧名称',surveyIds:[1]}];
+    edit={id:1,title:'修改后',questions:[{id:'q',type:'text',scoring:'none',title:'题目'}]};
+    api=async(url,method,payload)=>{writes.push(url);return {id:1}};
+    refresh=async()=>{};home=()=>{};toast=()=>{};
   `,context);
-  assert.equal(writes[0].surveyIds.join(),'2,1,3,4');
-  assert.equal(writes[0].id,7);
+  const button={dataset:{action:'save'}};
+  for(const click of listeners.click)await click({target:{closest:()=>button}});
+  assert.deepEqual(writes,['surveys']);
+});
+
+test('retrying a partial project import saves only remaining questionnaires',async()=>{
+  const {context,document}=workspace();
+  vm.runInContext(fs.readFileSync(path.join(__dirname,'../web/import.js'),'utf8'),context);
+  const inputs=[0,1].map(index=>({dataset:{importIndex:String(index)},checked:true}));
+  document.querySelectorAll=()=>inputs.filter(input=>input.checked);
+  const writes=[];
+  context.postSurvey=async(url,method,survey)=>{
+    writes.push([url,survey.title]);
+    if(writes.length===2)throw Error('保存中断');
+    return {id:writes.length};
+  };
+  vm.runInContext(`
+    activeProjectId=7;
+    importBatch={surveys:['A','B'].map(title=>({title,questions:[{id:'q',type:'text',scoring:'none',title:'题目'}]}))};
+    api=postSurvey;refresh=async()=>{};render=()=>{};toast=()=>{};
+  `,context);
+  const save=()=>vm.runInContext("importAction('save-import')",context);
+  await assert.rejects(save,/保存中断/);
+  await save();
+  assert.deepEqual(writes,[
+    ['projects/7/surveys','A'],['projects/7/surveys','B'],['projects/7/surveys','B'],
+  ]);
 });
 
 function workspace(globals = {}) {

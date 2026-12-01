@@ -47,12 +47,9 @@ function projectDetail(id){
     p.surveyIds.map((sid,i)=>{const s=surveys.find(s=>s.id===sid);return `<section class="panel qtop"><div><span class="tag">第 ${i+1} 页</span><h2>${esc(s?.title||'已删除的问卷')}</h2><p>${s?.questions.length||0} 个条目</p></div><div class="actions">${s?btn('编辑','edit:'+sid)+btn('导出','export:'+sid):''}${btn('从项目移除','project-remove:'+i)}</div></section>`;}).join('')+
     (!p.surveyIds.length?'<div class="empty">此项目暂无问卷，请新建或导入。</div>':'');
 }
-async function attachToActiveProject(ids){
-  if(activeProjectId===null)return;
-  const p=copy(projects.find(p=>p.id===activeProjectId));
-  p.surveyIds=[...new Set([...p.surveyIds,...ids])];
-  await api('projects','POST',p);
-  await refresh();
+function saveSurvey(survey,projectId){
+  const path=projectId!==null&&!survey.id?`projects/${projectId}/surveys`:'surveys';
+  return api(path,'POST',survey);
 }
 function sourceSurveys(){
   const p=projects.find(p=>String(p.id)===projectSource);

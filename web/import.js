@@ -58,12 +58,13 @@ async function importAction(action,i){
   if(action==='save-import'){
     if(importBatch.errors?.length)throw Error('请先解决读取错误，避免保存不完整问卷');
     const selected=[...document.querySelectorAll('[data-import-index]:checked')];
+    const projectId=activeProjectId;
     if(!selected.length)throw Error('请至少勾选一份问卷');
     const button=document.querySelector('[data-action="save-import"]');button.disabled=true;
     try{
       for(const input of selected){
         const s=copy(importBatch.surveys[Number(input.dataset.importIndex)]);delete s.id;
-        const saved=await api('surveys','POST',validate(s));await attachToActiveProject([saved.id]);input.checked=false;input.disabled=true;
+        await saveSurvey(validate(s),projectId);input.checked=false;input.disabled=true;
       }
       await refresh();page='surveys';render();toast(`已保存 ${selected.length} 份问卷`);
     }finally{button.disabled=false;}

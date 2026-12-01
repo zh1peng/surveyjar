@@ -58,6 +58,42 @@ class ServerValidationTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(self.post('batches', {'projectId': saved['id'], 'participant': 'TEST'})[0], 400)
 
+    def test_project_import_rolls_back_on_failure_and_appends_to_latest_order(self):
+        first = self.post('surveys', self.survey)[1]['id']
+        second = self.post('surveys', self.survey)[1]['id']
+        project = self.post('projects', {'name': '原项目', 'surveyIds': [first]})[1]['id']
+        self.post('projects', {'id': project, 'name': '已改名', 'surveyIds': [second, first]})
+        path = f'projects/{project}/surveys'
+        with server.connect() as db:
+            db.execute("""CREATE TRIGGER fail_append BEFORE UPDATE ON projects
+                          BEGIN SELECT RAISE(ABORT, 'simulated write failure'); END""")
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.post(path, self.survey)
+        with server.connect() as db:
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM surveys').fetchone()[0], 2)
+            db.execute('DROP TRIGGER fail_append')
+        status, saved = self.post(path, self.survey)
+        self.assertEqual(status, 200)
+        with server.connect() as db:
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM surveys').fetchone()[0], 3)
+            config = json.loads(db.execute('SELECT body FROM projects WHERE id=?', (project,)).fetchone()[0])
+        self.assertEqual(config, {'name': '已改名', 'surveyIds': [second, first, saved['id']]})
+
+    def test_renamed_survey_uses_same_columns_for_individual_and_batch_responses(self):
+        sid = self.post('surveys', self.survey)[1]['id']
+        response = {'survey_id': sid, 'participant': 'A', 'status': 'submitted', 'answers': {'q1': '0'}}
+        self.assertEqual(self.post('responses', response)[0], 200)
+        self.post('surveys', dict(self.survey, id=sid, title='新标题'))
+        pid = self.post('projects', {'name': '项目', 'surveyIds': [sid]})[1]['id']
+        batch = self.post('batches', {'projectId': pid, 'participant': 'B'})[1]['id']
+        self.assertEqual(self.post('responses', dict(response, batchId=batch, batchIndex=0, answers={'q1':'1'}))[0], 200)
+        for basis in ('snapshot', 'current'):
+            with self.subTest(basis=basis):
+                status, report = self.post('report', {'surveyIds': [sid], 'basis': basis})
+                self.assertEqual(status, 200)
+                self.assertEqual(report['headers'][5:], ['新标题 · 第1题 单选 · 原始分', '新标题 · 问卷总分'])
+                self.assertEqual([r[5:] for r in report['rows']], [[1, 1], [2, 2]])
+
     def test_project_order_is_snapshotted_and_missing_surveys_rejected(self):
         first = self.post('surveys', deepcopy(self.survey))[1]['id']
         second = self.post('surveys', deepcopy(self.survey))[1]['id']
