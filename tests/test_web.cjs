@@ -4,8 +4,139 @@ const path = require('node:path');
 const vm = require('node:vm');
 const {test} = require('node:test');
 
+test('survey view shows project membership for identical titles and unassigned questionnaires',()=>{
+  const {context,app}=workspace();
+  vm.runInContext(`
+    surveys=[{id:1,title:'同名问卷',questions:[]},{id:2,title:'同名问卷',questions:[]},{id:3,title:'独立问卷',questions:[]}];
+    projects=[{id:1,name:'SA',surveyIds:[1]},{id:2,name:'RDK_conf',surveyIds:[2]}];
+    homeView='surveys';home();
+  `,context);
+  assert.ok(app.innerHTML.includes('<th>所属项目</th>'));
+  assert.ok(app.innerHTML.includes('project-open:1'));
+  assert.ok(app.innerHTML.includes('project-open:2'));
+  assert.ok(app.innerHTML.includes('未归入项目'));
+  assert.ok(app.innerHTML.includes('aria-pressed="true" class="primary">问卷视图'));
+  vm.runInContext("surveyProjectFilter='2';home()",context);
+  assert.ok(app.innerHTML.includes('fill:2'));
+  assert.ok(!app.innerHTML.includes('fill:1'));
+  vm.runInContext("homeView='projects';home()",context);
+  assert.ok(app.innerHTML.includes('进入项目'));
+  assert.ok(!app.innerHTML.includes('<table'));
+});
+
+test('home groups questionnaires by project and detail preserves page order', () => {
+  const {context, app} = workspace();
+  vm.runInContext(`
+    surveys=[{id:1,title:'第一份',questions:[]},{id:2,title:'第二份',questions:[]}];
+    projects=[{id:1,name:'项目A',surveyIds:[2,1]}];
+    home();
+  `, context);
+  assert.ok(app.innerHTML.includes('项目A'));
+  assert.ok(app.innerHTML.includes('2 份问卷'));
+  assert.ok(!app.innerHTML.includes('data-action="edit:'));
+  vm.runInContext('activeProjectId=1;home()', context);
+  assert.ok(app.innerHTML.indexOf('第二份') < app.innerHTML.indexOf('第一份'));
+  assert.ok(app.innerHTML.includes('第 2 页'));
+});
+
+test('reuse copies survey independently and preserves source order', async () => {
+  const writes=[];
+  const {context}=workspace({writes});
+  await vm.runInContext(`
+    surveys=[{id:1,title:'原件',questions:[{id:'q1',title:'原题'}]},{id:2,title:'另一个',questions:[]}];
+    projects=[{id:1,name:'来源',surveyIds:[2,1]}];projectSource='1';
+    projectDraft={name:'新项目',surveyIds:[]};
+    api=async(url,method,payload)=>{writes.push(payload);return {id:3}};
+    refresh=async()=>{};
+    copyIntoProjectDraft(1);
+  `,context);
+  assert.equal(writes[0].id,undefined);
+  writes[0].questions[0].title='副本改动';
+  assert.equal(vm.runInContext('surveys[0].questions[0].title',context),'原题');
+  assert.equal(vm.runInContext('projectDraft.surveyIds.join()',context),'3');
+  assert.equal(vm.runInContext('sourceSurveys().map(s=>s.id).join()',context),'2,1');
+});
+
+test('copied survey is marked pending and kept if project settings are abandoned', async () => {
+  let onClose;
+  const dialog = {
+    setAttribute() {}, showModal() {}, remove() {},
+    addEventListener(type, callback) { onClose = callback; },
+  };
+  const {context, app, document} = workspace();
+  document.createElement = () => dialog;
+  app.append = () => {};
+  const writes = [];
+  context.saveSurvey = async (url, method, survey) => {
+    writes.push(url);
+    vm.runInContext('surveys.push({id:3,title:"原问卷",questions:[]})', context);
+    return {id:3};
+  };
+  await vm.runInContext(`
+    surveys=[{id:1,title:'原问卷',questions:[]}];
+    projects=[{id:1,name:'来源',surveyIds:[1]},{id:2,name:'目标',surveyIds:[]}];
+    projectDraft=copy(projects[1]);projectSource='1';
+    api=saveSurvey;refresh=async()=>{};
+    copyIntoProjectDraft(1);
+  `, context);
+  vm.runInContext('projectEditor();leaveProjectEditor(()=>{projectSource="unassigned"})', context);
+  assert.match(app.innerHTML, /待加入/);
+  assert.match(dialog.innerHTML, /离开并保留副本/);
+  dialog.returnValue = 'stay';
+  onClose();
+  assert.equal(vm.runInContext('projectDraft.surveyIds.join()', context), '3');
+  vm.runInContext('leaveProjectEditor(()=>{projectSource="unassigned"})', context);
+  dialog.returnValue = 'leave';
+  onClose();
+  assert.equal(vm.runInContext('projectDraft', context), null);
+  assert.equal(vm.runInContext('pendingProjectCopies.size', context), 0);
+  assert.equal(vm.runInContext('sourceSurveys().map(s=>s.id).join()', context), '3');
+  assert.deepEqual(writes, ['surveys']);
+});
+
+test('saving project settings associates the copy and clears the pending marker', async () => {
+  const writes = [];
+  const {context, app, listeners} = workspace({writes});
+  vm.runInContext(`
+    surveys=[{id:3,title:'问卷副本',questions:[]}];
+    projects=[{id:2,name:'目标',surveyIds:[]}];
+    projectDraft={id:2,name:'目标',surveyIds:[3]};
+    pendingProjectCopies.add(3);
+    api=async(url,method,payload)=>{
+      writes.push(url);
+      projects=[copy(payload)];
+      return {id:2};
+    };
+    refresh=async()=>{};toast=()=>{};render=()=>home();
+  `, context);
+  const button = {dataset: {action: 'project-save'}};
+  for (const click of listeners.click) await click({target: {closest: () => button}});
+  assert.deepEqual(writes, ['projects']);
+  assert.equal(vm.runInContext('projects[0].surveyIds.join()', context), '3');
+  assert.equal(vm.runInContext('pendingProjectCopies.size', context), 0);
+  assert.match(app.innerHTML, /问卷副本/);
+  assert.doesNotMatch(app.innerHTML, /待加入/);
+});
+
+test('new or imported surveys append to active project once',async()=>{
+  const writes=[];
+  const {context}=workspace({writes});
+  await vm.runInContext(`
+    projects=[{id:7,name:'目标',surveyIds:[2,1]}];activeProjectId=7;
+    api=async(url,method,payload)=>{writes.push(payload);return {id:7}};
+    refresh=async()=>{};
+    attachToActiveProject([1,3,4]);
+  `,context);
+  assert.equal(writes[0].surveyIds.join(),'2,1,3,4');
+  assert.equal(writes[0].id,7);
+});
+
 function workspace(globals = {}) {
-  const app = {innerHTML: '', addEventListener() {}};
+  const listeners = {};
+  const app = {
+    innerHTML: '',
+    addEventListener(type, callback) { (listeners[type] ??= []).push(callback); },
+  };
   const element = {style: {}, classList: {add() {}, remove() {}}, addEventListener() {}};
   const context = vm.createContext({
     document: {querySelector: s => s === '#app' ? app : element, querySelectorAll: () => [], body: element},
@@ -15,7 +146,7 @@ function workspace(globals = {}) {
   for (const name of ['app.js', 'projects.js', 'structure.js', 'scoring-ui.js']) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, '../web', name), 'utf8'), context);
   }
-  return {context, app};
+  return {context, app, document: context.document, listeners};
 }
 
 test('JSON import rejects IDs that can inject HTML or selectors', () => {

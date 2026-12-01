@@ -53,6 +53,22 @@ class ServerValidationTests(unittest.TestCase):
         with sqlite3.connect(server.DB) as db:
             self.assertEqual(db.execute('SELECT COUNT(*) FROM surveys').fetchone()[0], 0)
 
+    def test_empty_project_can_be_configured_before_adding_surveys(self):
+        status, saved = self.post('projects', {'name': '新项目', 'surveyIds': []})
+        self.assertEqual(status, 200)
+        self.assertEqual(self.post('batches', {'projectId': saved['id'], 'participant': 'TEST'})[0], 400)
+
+    def test_project_order_is_snapshotted_and_missing_surveys_rejected(self):
+        first = self.post('surveys', deepcopy(self.survey))[1]['id']
+        second = self.post('surveys', deepcopy(self.survey))[1]['id']
+        project = self.post('projects', {'name': '测试', 'surveyIds': [second, first]})[1]['id']
+        batch = self.post('batches', {'projectId': project, 'participant': 'TEST'})[1]
+        self.post('projects', {'id': project, 'name': '测试', 'surveyIds': [first, second]})
+        with server.connect() as db:
+            saved = json.loads(db.execute('SELECT body FROM batches WHERE id=?', (batch['id'],)).fetchone()[0])
+        self.assertEqual([s['id'] for s in saved['surveys']], [second, first])
+        self.assertEqual(self.post('projects', {'name': '无效', 'surveyIds': [9999]})[0], 400)
+
     def test_answer_shape_and_status_are_checked_before_storage(self):
         status, created = self.post('surveys', self.survey)
         self.assertEqual(status, 200)

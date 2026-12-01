@@ -4,6 +4,12 @@ import json
 from scoring import score
 
 
+def survey_signature(survey):
+    """A survey title is a display label, not a separate response version."""
+    return json.dumps({k: v for k, v in survey.items() if k != 'title'},
+                      sort_keys=True, ensure_ascii=False)
+
+
 def report_survey(response, current=None):
     survey = deepcopy(response['survey'])
     if current:
@@ -38,10 +44,12 @@ def wide_report(responses, current_surveys, selection):
     for r in reversed(records):
         s = report_survey(r, current.get(r['survey_id']) if selection.get('basis') == 'current' else None)
         result, _ = score(s, deepcopy(r['answers']))
-        signature = (r['survey_id'], json.dumps(s, sort_keys=True, ensure_ascii=False))
+        signature = (r['survey_id'], survey_signature(s))
         if signature not in schemas:
             version = 1 + sum(key[0] == r['survey_id'] for key in schemas)
-            prefix = s['title'] + (f'（版本{version}）' if version > 1 else '')
+            latest = current.get(r['survey_id'])
+            title = latest['title'] if latest and survey_signature(latest) == signature[1] else s['title']
+            prefix = title + (f'（版本{version}）' if version > 1 else '')
             columns = []
             for n, q in enumerate(s['questions'], 1):
                 title = (q.get('groupTitle', '') + ' / ' if q.get('groupId') else '') + q['title']

@@ -63,7 +63,7 @@ async function importAction(action,i){
     try{
       for(const input of selected){
         const s=copy(importBatch.surveys[Number(input.dataset.importIndex)]);delete s.id;
-        await api('surveys','POST',validate(s));input.checked=false;input.disabled=true;
+        const saved=await api('surveys','POST',validate(s));await attachToActiveProject([saved.id]);input.checked=false;input.disabled=true;
       }
       await refresh();page='surveys';render();toast(`已保存 ${selected.length} 份问卷`);
     }finally{button.disabled=false;}
