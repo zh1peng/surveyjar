@@ -6,16 +6,19 @@ import base64
 import sqlite3
 import webbrowser
 from pathlib import Path
+from contextlib import closing
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
 from import_questionnaire import parse_docx, parse_text
 from scoring import score
 from reporting import wide_report
+from database_transfer import read_source, source_choices, merge_database
 
-ROOT = Path(__file__).resolve().parent
+APP = Path(__file__).resolve().parent
+ROOT = APP.parent
 DATA = ROOT / 'data'
 DB = DATA / 'questionnaires.sqlite3'
-VERSION = (ROOT / 'VERSION').read_text().strip()
+VERSION = (APP / 'VERSION').read_text().strip()
 
 
 def validate_survey(survey):
@@ -92,7 +95,7 @@ def connect():
 
 def init_db():
     DB.parent.mkdir(exist_ok=True)
-    with connect() as db:
+    with closing(connect()) as db, db:
         db.executescript('''
         CREATE TABLE IF NOT EXISTS surveys(id INTEGER PRIMARY KEY, body TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS responses(id INTEGER PRIMARY KEY, survey_id INTEGER NOT NULL,
@@ -108,7 +111,7 @@ class Handler(SimpleHTTPRequestHandler):
         super().end_headers()
 
     def __init__(self, *args, **kwargs):
-        super().__init__(*args, directory=str(ROOT / 'web'), **kwargs)
+        super().__init__(*args, directory=str(APP / 'web'), **kwargs)
 
     def send_json(self, obj, status=200):
         raw = json.dumps(obj, ensure_ascii=False).encode()
@@ -129,7 +132,7 @@ class Handler(SimpleHTTPRequestHandler):
         path = urlparse(self.path).path
         if not path.startswith('/api/'):
             return super().do_GET()
-        with connect() as db:
+        with closing(connect()) as db, db:
             if path == '/api/surveys':
                 return self.send_json([dict(id=r['id'], **json.loads(r['body'])) for r in db.execute('SELECT * FROM surveys ORDER BY id DESC')])
             if path == '/api/responses':
@@ -152,7 +155,14 @@ class Handler(SimpleHTTPRequestHandler):
                 if body.get('format') == 'docx':
                     return self.send_json(parse_docx(base64.b64decode(body['data']), body.get('title', '导入问卷'), body.get('overrides'), body.get('mode', 'auto')))
                 return self.send_json(parse_text(body['text'], body.get('title', '粘贴导入的问卷'), body.get('mode', 'auto')))
-            with connect() as db:
+            if self.path == '/api/database-import':
+                source = read_source(body['data'])
+                if 'projectId' not in body:
+                    return self.send_json(source_choices(source))
+                with closing(connect()) as db, db:
+                    result = merge_database(db, DB, source, body['projectId'], body.get('participants'))
+                return self.send_json(result)
+            with closing(connect()) as db, db:
                 if self.path == '/api/report':
                     records = [dict(id=r['id'], survey_id=r['survey_id'], status=r['status'], updated=r['updated'], **json.loads(r['body'])) for r in db.execute('SELECT * FROM responses ORDER BY id DESC')]
                     surveys = [dict(id=r['id'], **json.loads(r['body'])) for r in db.execute('SELECT * FROM surveys')]

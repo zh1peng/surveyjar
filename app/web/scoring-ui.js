@@ -49,7 +49,7 @@ function rawItem(r,q){
   }
   return {...d,rawScore:raw,rawOptionScores:parts,reverse:q.scoring==='reverse'||!!q.reverse};
 }
-function csvText(rows){return rows.map(row=>row.map(value=>{let v=value??'';if(typeof v==='string'&&/^[=+@-]/.test(v))v="'"+v;return '"'+String(v).replace(/"/g,'""')+'"'}).join(',')).join('\r\n');}
+function csvText(rows){return rows.map(row=>row.map(value=>{let v=value??'';if(typeof v==='string'&&/^(?:\s*[=+@-]|[\t\r\n])/.test(v))v="'"+v;return '"'+String(v).replace(/"/g,'""')+'"'}).join(',')).join('\r\n');}
 function scoringAction(action,i){
   if(action==='add-dimension'){edit.dimensions.push({id:uid(),name:'新维度',method:'sum'});persistEdit();editor();}
   if(action==='remove-dimension'){const id=edit.dimensions[i].id;edit.dimensions.splice(i,1);edit.questions.forEach(q=>{if(q.dimensionId===id)q.dimensionId=''});persistEdit();editor();}

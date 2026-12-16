@@ -33,7 +33,7 @@ title: 本地创建、填写与整理研究问卷
 安装 Python 3.10 或更新版本后，在项目根目录运行：
 
 ```sh
-python server.py
+python app/server.py
 ```
 
 Windows 也可以双击 **启动SurveyJar.cmd**。浏览器会打开 `http://127.0.0.1:8765`；保持服务窗口运行，关闭窗口即可停止。

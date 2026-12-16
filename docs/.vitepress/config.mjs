@@ -1,7 +1,7 @@
 import {readFileSync} from 'node:fs'
 import {defineConfig} from 'vitepress'
 
-const version = readFileSync(new URL('../../VERSION', import.meta.url), 'utf8').trim()
+const version = readFileSync(new URL('../../app/VERSION', import.meta.url), 'utf8').trim()
 
 export default defineConfig({
   lang: 'zh-CN',

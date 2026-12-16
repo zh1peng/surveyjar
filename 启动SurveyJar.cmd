@@ -7,5 +7,5 @@ if errorlevel 1 (
   pause
   exit /b 1
 )
-python server.py
+python app\server.py
 pause

@@ -134,7 +134,7 @@ test('saving an existing project questionnaire only updates the questionnaire',a
 
 test('retrying a partial project import saves only remaining questionnaires',async()=>{
   const {context,document}=workspace();
-  vm.runInContext(fs.readFileSync(path.join(__dirname,'../web/import.js'),'utf8'),context);
+  vm.runInContext(fs.readFileSync(path.join(__dirname,'../app/web/import.js'),'utf8'),context);
   const inputs=[0,1].map(index=>({dataset:{importIndex:String(index)},checked:true}));
   document.querySelectorAll=()=>inputs.filter(input=>input.checked);
   const writes=[];
@@ -169,7 +169,7 @@ function workspace(globals = {}) {
     ...globals,
   });
   for (const name of ['app.js', 'projects.js', 'structure.js', 'scoring-ui.js']) {
-    vm.runInContext(fs.readFileSync(path.join(__dirname, '../web', name), 'utf8'), context);
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '../app/web', name), 'utf8'), context);
   }
   return {context, app, document: context.document, listeners};
 }
