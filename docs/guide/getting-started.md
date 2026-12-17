@@ -24,7 +24,7 @@ cd surveyjar
 Windows 双击项目根目录的 **启动SurveyJar.cmd**，或在终端运行：
 
 ```sh
-python server.py
+python app/server.py
 ```
 
 浏览器自动打开 `http://127.0.0.1:8765`。如果没有自动打开，手动输入这个地址。

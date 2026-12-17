@@ -5,13 +5,13 @@
 ## 运行工具与测试
 
 ```sh
-python server.py
+python app/server.py
 ```
 
 在项目根目录执行回归测试：
 
 ```sh
-python -m unittest discover -s tests -v
+python -m unittest discover -v
 node --test tests/test_web.cjs
 ```
 
@@ -22,8 +22,8 @@ node --test tests/test_web.cjs
 文档使用 VitePress 1.6.4。准备 Node.js 22 或更新版本，在根目录执行：
 
 ```sh
-npm ci
-npm run docs:dev
+npm --prefix docs ci
+npm --prefix docs run docs:dev
 ```
 
 打开终端显示的 `/surveyjar/` 地址。修改 Markdown 后页面自动更新。
@@ -31,8 +31,8 @@ npm run docs:dev
 ## 构建文档
 
 ```sh
-npm run docs:build
-npm run docs:preview
+npm --prefix docs run docs:build
+npm --prefix docs run docs:preview
 ```
 
 产物在 `docs/.vitepress/dist/`。构建时检查文档中的站内链接；缓存、产物和 `node_modules/` 不提交到 Git。
@@ -51,7 +51,7 @@ docs/
     └── theme/               # 配色和版式
 ```
 
-应用使用 `web/logo.svg`，文档使用 `docs/public/logo.svg`。两处是同一标志的静态副本；修改品牌资源时同步更新两处。
+应用使用 `app/web/logo.svg`，文档使用 `docs/public/logo.svg`。两处是同一标志的静态副本；修改品牌资源时同步更新两处。
 
 使用指南的操作图解由 `AnnotatedScreenshot.vue` 展示。Markdown 中的 `steps` 按图片百分比设置框线位置，并保存对应的步骤说明。更新界面截图时，应同步核对编号位置和说明；截图只使用独立演示数据。
 

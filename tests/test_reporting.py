@@ -40,6 +40,45 @@ class ReportTests(unittest.TestCase):
         report=wide_report([r],[],{'surveyIds':[1],'includeDrafts':True})
         self.assertEqual(len(report['rows']),1)
 
+    def test_current_full_scoring_enables_historical_item_scores(self):
+        response = deepcopy(self.response)
+        response['survey']['questions'][0].update(scoring='none', reverse=False)
+        current = deepcopy(self.survey)
+        current.update(scoreMode='raw', totalMethod='none')
+        current['questions'][0]['options'][0]['score'] = 0
+        before = deepcopy(response)
+        selection = {'surveyIds': [1], 'basis': 'current_scores'}
+        report = wide_report([response], [current], selection)
+        self.assertEqual(report['rows'][0][4:], ['当前完整计分规则', 0])
+        self.assertEqual(response, before)
+        current['questions'][0]['options'].reverse()
+        report = wide_report([response], [current], selection)
+        self.assertEqual(report['rows'][0][4:], ['作答时规则', 1])
+        self.assertTrue(any('无法对应' in warning for warning in report['warnings']))
+
+    def test_raw_only_export_keeps_answers_and_omits_aggregate_columns(self):
+        survey = deepcopy(self.survey)
+        survey.update(scoreMode='raw')
+        options = [{'label': '从未', 'score': 0}, {'label': '每周', 'score': 1}]
+        survey['questions'].extend([
+            {'id': 'single', 'title': '频率', 'type': 'single', 'scoring': 'none', 'options': options},
+            {'id': 'multi', 'title': '使用情况', 'type': 'multi', 'options': options},
+            {'id': 'text', 'title': '备注', 'type': 'text'},
+            {'id': 'blank', 'title': '未答题', 'type': 'text'},
+        ])
+        response = {**self.response, 'survey': survey,
+                    'answers': {'q': '0', 'single': '0', 'multi': ['0', '1'], 'text': '原文'}}
+        report = wide_report([response], [], {'surveyIds': [1]})
+        self.assertEqual(report['rows'][0][5:], [1, 1, '1、2', '原文', None])
+        self.assertEqual(len(report['headers']), 10)
+        self.assertFalse(any('问卷总分' in h or '反向计分' in h for h in report['headers']))
+
+    def test_total_disabled_keeps_dimension_and_reverse_scores(self):
+        survey = {**self.survey, 'totalMethod': 'none'}
+        report = wide_report([{**self.response, 'survey': survey}], [], {'surveyIds': [1]})
+        self.assertEqual(report['rows'][0][5:], [1, 5, 5])
+        self.assertFalse(any('问卷总分' in h for h in report['headers']))
+
     def test_title_changes_share_columns_without_changing_records(self):
         renamed = deepcopy(self.response)
         renamed.update(id=2, batchId=2, participant='S002', batchIndex=7)
