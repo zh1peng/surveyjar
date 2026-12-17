@@ -2,7 +2,7 @@
 import base64
 import json
 import sqlite3
-from collections import Counter, defaultdict
+from collections import Counter, defaultdict, deque
 from contextlib import closing
 from datetime import datetime
 from pathlib import Path
@@ -62,6 +62,19 @@ def backup_database(path):
     return target.name
 
 
+def batch_signature(batch, rows):
+    # Compare what was collected before mapping any IDs or creating local templates.
+    def snapshot(survey):
+        return {k: v for k, v in survey.items() if k != 'id'}
+
+    surveys = [snapshot(s) for s in batch['surveys']] if batch else None
+    answers = []
+    for _, status, body, _ in rows:
+        answers.append(encode([body.get('participant'), body.get('batchIndex'), status,
+                               snapshot(body['survey']), body['answers']]))
+    return encode([surveys, sorted(answers)])
+
+
 def merge_database(db, path, source, project_id, people):
     choices = {p['id']: p for p in source_choices(source)}
     if (type(project_id) is not int or project_id not in choices or not isinstance(people, list)
@@ -73,7 +86,24 @@ def merge_database(db, path, source, project_id, people):
                 if (r[2].get('projectId') or 0) == project_id and (r[2].get('participant') or '') in people]
     db.execute('BEGIN IMMEDIATE')
     backup = backup_database(path)
-    local_surveys = {encode(b): sid for sid, b in read_rows(db, 'surveys').items()}
+    destination = None
+    name = choices[project_id]['name']
+    local_order = []
+    if project_id:
+        projects = read_rows(db, 'projects')
+        matches = [pid for pid, body in projects.items() if body['name'] == name]
+        if len(matches) > 1:
+            raise ValueError('本机存在多个同名项目，请先给这些项目改成不同名称')
+        if matches:
+            destination = matches[0]
+            local_order = projects[destination]['surveyIds']
+
+    # Prefer copies in the matching project, in filling order, over unrelated copies.
+    templates = read_rows(db, 'surveys')
+    local_surveys = defaultdict(deque)
+    for sid in dict.fromkeys([*local_order, *templates]):
+        if sid in templates:
+            local_surveys[encode(templates[sid])].append(sid)
     survey_map = {}
     snapshots = {sid: body['survey'] for sid, _, body, _ in selected}
     source_batches = source['batches']
@@ -89,33 +119,18 @@ def merge_database(db, path, source, project_id, people):
         if sid not in survey_map:
             template = source['surveys'].get(sid) or snapshots[sid]
             template = {k: v for k, v in template.items() if k != 'id'}
-            key = encode(template)
-            if key not in local_surveys:
-                local_surveys[key] = insert('surveys', template)
-            survey_map[sid] = local_surveys[key]
+            # Two copies in the same source must retain distinct destination IDs.
+            candidates = local_surveys[encode(template)]
+            survey_map[sid] = candidates.popleft() if candidates else insert('surveys', template)
         return survey_map[sid]
 
     def snapshot_with_id(snapshot, sid):
         return {**snapshot, 'id': survey_id(sid)} if 'id' in snapshot else snapshot
 
-    destination = None
-    name = choices[project_id]['name']
-    if project_id:
-        projects = read_rows(db, 'projects')
-        matches = [pid for pid, body in projects.items() if body['name'] == name]
-        if len(matches) > 1:
-            raise ValueError('本机存在多个同名项目，请先给这些项目改成不同名称')
-        if matches:
-            destination = matches[0]
-        else:
-            project = source['projects'].get(project_id, {'name': name, 'surveyIds': list(snapshots)})
-            destination = insert('projects', {**project, 'surveyIds': [survey_id(sid) for sid in project['surveyIds']
-                                                                       if sid in source['surveys'] or sid in snapshots]})
-
-    def signature(batch, rows):
-        # Ignore storage IDs, timestamps and derived scores when identifying duplicate imports.
-        return encode([batch, sorted(encode([sid, status, {k: v for k, v in body.items()
-                       if k not in ('batchId', 'result')}]) for sid, status, body, _ in rows)])
+    if project_id and destination is None:
+        project = source['projects'].get(project_id, {'name': name, 'surveyIds': list(snapshots)})
+        destination = insert('projects', {**project, 'surveyIds': [survey_id(sid) for sid in project['surveyIds']
+                                                                   if sid in source['surveys'] or sid in snapshots]})
 
     existing = defaultdict(list)
     for rid, row in read_rows(db, 'responses').items():
@@ -123,34 +138,34 @@ def merge_database(db, path, source, project_id, people):
         if body.get('projectId') == destination and (body.get('participant') or '') in people:
             existing[('batch', body['batchId']) if body.get('batchId') else ('single', rid)].append(row)
     local_batches = read_rows(db, 'batches')
-    duplicates = Counter(signature(local_batches.get(key) if kind == 'batch' else None, rows)
+    duplicates = Counter(batch_signature(local_batches.get(key) if kind == 'batch' else None, rows)
                          for (kind, key), rows in existing.items())
     incoming = defaultdict(list)
-    for index, (sid, status, body, updated) in enumerate(selected):
-        body = {**body, 'survey': snapshot_with_id(body['survey'], sid)}
-        if project_id:
-            body.update(projectId=destination, projectName=name)
-        if 'batchSurveyIds' in body:
-            body['batchSurveyIds'] = [survey_id(s) for s in body['batchSurveyIds']]
+    for index, row in enumerate(selected):
+        body = row[2]
         key = ('batch', body['batchId']) if body.get('batchId') else ('single', index)
-        incoming[key].append((survey_id(sid), status, body, updated))
+        incoming[key].append(row)
     imported = skipped = 0
     for (kind, key), rows in incoming.items():
-        batch = None
-        if kind == 'batch':
-            old = source_batches[key]
-            batch = {**old, 'projectId': destination, 'projectName': name,
-                     'surveys': [snapshot_with_id(s, s['id']) for s in old['surveys']]}
-        fingerprint = signature(batch, rows)
+        batch = source_batches[key] if kind == 'batch' else None
+        fingerprint = batch_signature(batch, rows)
         if duplicates[fingerprint]:
             duplicates[fingerprint] -= 1
             skipped += len(rows)
             continue
-        bid = insert('batches', batch) if batch is not None else None
+        bid = None
+        if batch is not None:
+            bid = insert('batches', {**batch, 'projectId': destination, 'projectName': name,
+                                     'surveys': [snapshot_with_id(s, s['id']) for s in batch['surveys']]})
         for sid, status, body, updated in rows:
+            body = {**body, 'survey': snapshot_with_id(body['survey'], sid)}
+            if project_id:
+                body.update(projectId=destination, projectName=name)
+            if 'batchSurveyIds' in body:
+                body['batchSurveyIds'] = [survey_id(s) for s in body['batchSurveyIds']]
             if bid is not None:
                 body['batchId'] = bid
             db.execute('INSERT INTO responses(survey_id,status,body,updated) VALUES (?,?,?,?)',
-                       (sid, status, encode(body), updated))
+                       (survey_id(sid), status, encode(body), updated))
             imported += 1
     return {'imported': imported, 'skipped': skipped, 'backup': backup, 'projectId': destination}

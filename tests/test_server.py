@@ -1,3 +1,4 @@
+import base64
 import gc
 import io
 import json
@@ -93,6 +94,58 @@ class ServerValidationTests(unittest.TestCase):
                 self.assertEqual(status, 200)
                 self.assertEqual(report['headers'][5:], ['新标题 · 第1题 单选 · 原始分', '新标题 · 问卷总分'])
                 self.assertEqual([r[5:] for r in report['rows']], [[1, 1], [2, 2]])
+
+    def import_participant(self, source):
+        data = base64.b64encode(source.read_bytes()).decode('ascii')
+        status, result = self.post('database-import', {'data': data, 'projectId': 1, 'participants': ['A']})
+        self.assertEqual(status, 200)
+        return result
+
+    def test_import_preserves_two_identical_surveys_in_one_batch(self):
+        ids = [self.post('surveys', self.survey)[1]['id'] for _ in range(2)]
+        pid = self.post('projects', {'name': '项目', 'surveyIds': ids})[1]['id']
+        batch = self.post('batches', {'projectId': pid, 'participant': 'A'})[1]['id']
+        for index, sid in enumerate(ids):
+            response = {'survey_id': sid, 'batchId': batch, 'batchIndex': index,
+                        'status': 'submitted', 'answers': {'q1': str(index)}}
+            self.assertEqual(self.post('responses', response)[0], 200)
+        source = server.DB
+        for existing in (False, True):
+            with self.subTest(existing=existing), patch.object(server, 'DB', source.with_name(f'target-{existing}.sqlite3')):
+                server.init_db()
+                if existing:
+                    local = [self.post('surveys', self.survey)[1]['id'] for _ in range(2)]
+                    self.post('projects', {'name': '项目', 'surveyIds': local[::-1]})
+                self.assertEqual(self.import_participant(source)['imported'], 2)
+                self.assertEqual(self.import_participant(source)['skipped'], 2)
+                status, report = self.post('report', {'projectId': 1, 'participants': ['A']})
+                self.assertEqual(status, 200)
+                self.assertEqual([row[5:] for row in report['rows']], [[1, 1, 2, 2]])
+                with server.connect() as db:
+                    project = json.loads(db.execute('SELECT body FROM projects').fetchone()[0])
+                    assigned = [row[0] for row in db.execute('SELECT survey_id FROM responses ORDER BY id')]
+                    self.assertEqual(assigned, project['surveyIds'])
+                    self.assertEqual(len(set(assigned)), 2)
+                    self.assertEqual(db.execute('SELECT COUNT(*) FROM surveys').fetchone()[0], 2)
+
+    def test_import_after_rename_skips_unchanged_batch_without_creating_survey(self):
+        sid = self.post('surveys', self.survey)[1]['id']
+        pid = self.post('projects', {'name': '项目', 'surveyIds': [sid]})[1]['id']
+        batch = self.post('batches', {'projectId': pid, 'participant': 'A'})[1]['id']
+        response = {'survey_id': sid, 'batchId': batch, 'batchIndex': 0,
+                    'status': 'submitted', 'answers': {'q1': '0'}}
+        self.assertEqual(self.post('responses', response)[0], 200)
+        source = server.DB
+        with patch.object(server, 'DB', source.with_name('target.sqlite3')):
+            server.init_db()
+            self.assertEqual(self.import_participant(source)['imported'], 1)
+        self.post('surveys', dict(self.survey, id=sid, title='更新后的名称'))
+        with patch.object(server, 'DB', source.with_name('target.sqlite3')):
+            repeat = self.import_participant(source)
+            self.assertEqual((repeat['imported'], repeat['skipped']), (0, 1))
+            with server.connect() as db:
+                for table in ('surveys', 'batches', 'responses'):
+                    self.assertEqual(db.execute(f'SELECT COUNT(*) FROM {table}').fetchone()[0], 1)
 
     def test_project_order_is_snapshotted_and_missing_surveys_rejected(self):
         first = self.post('surveys', deepcopy(self.survey))[1]['id']
